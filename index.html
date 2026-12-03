@@ -517,7 +517,8 @@ $('lvdetect').onclick=()=>{if(!Q.length){$('psum').textContent='Belum ada soal.'
   Q.forEach(q=>{if(!q._lvSet)autoLevel(q)});if(CFG.mode==='level')applyPoin(Q);render()};
 
 /* ---------- UI ---------- */
-let APPEND=false;
+let APPEND=false,SRC='';
+const outName=()=>'format-scola-'+((SRC||'soal-import').replace(/[\\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()||'soal-import')+'.docx';
 $('pick').onclick=()=>{APPEND=false;$('f').click()};
 $('att2').onclick=()=>{APPEND=true;$('f').click()};
 $('top').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
@@ -538,6 +539,7 @@ $('f').onchange=async e=>{
     try{all.push(...await parseFile(f))}catch(err){APPEND=false;e.target.value='';$('st').textContent='Gagal: '+err.message;return}}
   const add=APPEND&&Q.length,n0=Q.length;APPEND=false;
   if(CFG.auto)all.forEach(q=>{if(!q._lvSet)autoLevel(q)});
+  if(!add||!SRC)SRC=files[0].name.replace(/\.[^.]+$/,'');
   Q=add?Q.concat(all):all;
   if(CFG.mode==='total')applyPoin(Q);else applyPoin(all);
   $('st').textContent=files.length+' file dibaca, '+all.length+' soal ditemukan'+(add?' (ditambahkan, total '+Q.length+' soal).':'.');
@@ -912,11 +914,11 @@ $('gen').onclick=async()=>{
   try{
     const dl=await claude.use('downloads');
     if(!dl)throw new Error('Fitur unduh tidak tersedia di tampilan ini.');
-    await dl.save({filename:'soal-import.docx',data:new Uint8Array(await blob.arrayBuffer())});
-    $('st').textContent='File soal-import.docx siap.';
+    await dl.save({filename:outName(),data:new Uint8Array(await blob.arrayBuffer())});
+    $('st').textContent='File '+outName()+' siap.';
   }catch(err){
     if(err&&err.code==='declined'){$('st').textContent='Unduhan dibatalkan.';return}
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='soal-import.docx';a.click();
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=outName();a.click();
     $('st').textContent='Jika file tidak terunduh, buka halaman ini langsung di browser.';
   }
 };
