@@ -177,7 +177,10 @@ function omml(e){
     case 'rad':{const d=sub('deg');return `\\sqrt${d?`[${d}]`:''}{${sub('e')}}`}
     case 'd':{const pr=kids(e).find(x=>x.localName==='dPr');
       const g=n=>{const c=pr&&kids(pr).find(x=>x.localName===n);return c?c.getAttribute('m:val'):null};
-      return (g('begChr')??'(')+kids(e).filter(x=>x.localName==='e').map(omml).join(',')+(g('endChr')??')')}
+      const inner=kids(e).filter(x=>x.localName==='e').map(omml).join(','),b=g('begChr')??'(',z=g('endChr')??')';
+      if(inner.includes('\\begin{matrix}')){const D=x=>x===''?'.':x==='{'||x==='}'?'\\'+x:x;return `\\left${D(b)}${inner}\\right${D(z)}`}
+      return b+inner+z}
+    case 'm':return '\\begin{matrix}'+kids(e).filter(x=>x.localName==='mr').map(r=>kids(r).filter(x=>x.localName==='e').map(omml).join('&')).join('\\\\')+'\\end{matrix}';
     case 'nary':{const pr=kids(e).find(x=>x.localName==='naryPr'),c=pr&&kids(pr).find(x=>x.localName==='chr'),ch=c?c.getAttribute('m:val'):'∫',B=String.fromCharCode(92);
       const op=B+({'∑':'sum','∏':'prod','∫':'int','∬':'iint','∮':'oint'}[ch]||'int'),lo=sub('sub'),up=sub('sup');
       return op+(lo?`_{${lo}}`:'')+(up?`^{${up}}`:'')+`{${sub('e')}}`}
@@ -335,8 +338,28 @@ async function parseDocx(buf){
       for(const q of t.getElementsByTagName('w:p'))if(anc(q,'txbxContent')===t)addPI(paraInfo(q,nm));
     }
   };
+  /* tabel berisi soal (nomor | teks, huruf | opsi, termasuk tabel di dalam tabel) -> dibaca sebagai paragraf biasa */
+  const QN=/^\s*\d{1,3}\s*[.)]\s*\S/,OPL=/^\s*[A-Ea-e]\s*[.)]\s*\S/,LBL=/^\s*(\d{1,3}|[A-Ea-e])\s*[.)]?\s*$/,JUNK=/^[\s.,:;]*$/;
+  const cellTxt=tc=>[...tc.getElementsByTagName('w:t')].map(t=>t.textContent).join('')+(tc.getElementsByTagName('m:oMath').length?'$':'')+(tc.getElementsByTagName('w:drawing').length?'#':'');
+  const qTable=tb=>{let nq=0,no=0;
+    for(const tc of tb.getElementsByTagName('w:tc')){const s=cellTxt(tc);
+      if(LBL.test(s)){if(/\d/.test(s))nq++;else no++;continue}
+      for(const p of tc.getElementsByTagName('w:p')){const t=[...p.getElementsByTagName('w:t')].map(x=>x.textContent).join('');if(QN.test(t))nq++;else if(OPL.test(t))no++}}
+    return (nq>=1&&no>=2)||no>=4};
+  const flatT=tb=>{let lab='';
+    const put=pi=>{if(!pi.text.trim()&&!pi.drs.length)return;
+      if(lab){pi.text=lab+pi.text.replace(/^[\s.,:;]+/,'');lab=''}
+      const n0=items.length;addPI(pi);for(let k=n0;k<items.length;k++)items[k].fromT=1};
+    for(const tr of kids(tb).filter(x=>x.localName==='tr'))for(const tc of kids(tr).filter(x=>x.localName==='tc')){
+      const s=cellTxt(tc);
+      if(JUNK.test(s))continue;
+      const lm=!lab&&s.match(LBL);if(lm){lab=lm[1].toUpperCase()+'. ';continue}   // sel setelah label = isi (mis. opsi "2")
+      for(const ch of kids(tc)){if(ch.localName==='p')put(paraInfo(ch,nm));else if(ch.localName==='tbl')flatT(ch)}
+    }};
+  let keyH=false;
   for(const b of kids(body)){
-    if(b.localName==='p')pushP(b);
+    if(b.localName==='p'){pushP(b);if(/^((kunci\s+)?jawaban|answer\s*keys?|kunci)\b/i.test(items[items.length-1]?.text||''))keyH=true}
+    else if(b.localName==='tbl'&&!keyH&&qTable(b))flatT(b);
     /* tabel 1 kolom (bingkai teks / stimulus) -> dibaca sebagai teks, bukan gambar */
     else if(b.localName==='tbl'&&[...b.getElementsByTagName('w:tr')].every(tr=>kids(tr).filter(x=>x.localName==='tc').length===1)){
       for(const tc of b.getElementsByTagName('w:tc'))for(const p of kids(tc))if(p.localName==='p')pushP(p)}
@@ -362,7 +385,11 @@ async function parseDocx(buf){
   const S=[];let stim=null,qn=0;
   const fin=()=>{if(stim){stim.at=R.length;S.push(stim);stim=null}};
   const lab=n=>{const c=ctr[n.id]=(ctr[n.id]||0)+1;return n.f==='bullet'?'- ':/letter/i.test(n.f||'')?String.fromCharCode(64+c)+'. ':(n.t||'%1.').replace(/%\d/,c)+' '};
-  for(let it of items.slice(0,h)){
+  const looksQ=ix=>{for(let k=ix+1;k<Math.min(h,ix+9);k++){const x=items[k],u=x.num;
+      if(u&&/decimal/.test(u.f)&&u.lv==='0')return false;
+      if((u&&/letter/i.test(u.f))||(!u&&/^[Aa]\s*[.)]\s*\S/.test(x.text||'')))return true}
+    return false};
+  for(let ix=0;ix<h;ix++){let it=items[ix];
     if(it.tbl&&cur&&!stim){const tf=tfTable(it.tbl);
       if(tf){cur.akm=true;cur.tipe='multiple_true_false';cur.k1=tf.k1;cur.k2=tf.k2;cur.rows=tf.rows;cur.o={A:'',B:'',C:'',D:'',E:''};no=0;continue}
       const bx=no===0&&boxTable(it.tbl);if(bx){bx.forEach((t,k)=>cur.o[L5[k]]=t);no=bx.length;cur._box=true;continue}}
@@ -375,6 +402,10 @@ async function parseDocx(buf){
     if(!isQ&&dec&&n.id!==qid&&R.length&&(stim||no>=2)&&oc[n.ck]===qn+1){isQ=true;QL.add(n.id)}
     if(!isQ&&lit&&!n&&(lm=it.text.match(/^(\d{1,3})\s*[.)]\s*(\S[\s\S]*)$/))){
       const ex=R.length?qn+1:(stim?Math.min(...stim.nums):null);isQ=ex===null||+lm[1]===ex}
+    /* nomor soal diketik di dalam tabel soal */
+    if(!isQ&&!n&&it.fromT&&(lm=it.text.match(/^(\d{1,3})\s*[.)]\s*(\S[\s\S]*)$/))&&(R.length?+lm[1]===qn+1:true))isQ=true;
+    /* soal pertama memakai list Word yang bukan list terbanyak: terima kalau di bawahnya ada opsi A–E */
+    if(!isQ&&dec&&!R.length&&n.id!==qid&&looksQ(ix))isQ=true;
     /* nomor diketik manual di dokumen yang lainnya pakai penomoran otomatis */
     if(!isQ&&!lit&&!n&&R.length&&(stim||no>=2)&&(lm=it.text.match(/^(\d{1,3})\s*[.)]\s*(\S[\s\S]*)$/))&&+lm[1]===qn+1)isQ=true;
     if(isQ){
@@ -418,7 +449,10 @@ async function parseDocx(buf){
   /* kunci: per nomor (rk) + urutan baris tanpa nomor (keys) */
   const keys=[],rk={};
   items.slice(h+1).forEach(i=>{
-    if(i.tbl){i.tbl.forEach(r=>{const c=r.map(x=>x.t.trim());if(/^\d+$/.test(c[0]||'')&&c[1])rk[+c[0]]={s:c[1],b:(c[3]||c[2]||'').trim()}});return}
+    if(i.tbl){i.tbl.forEach(r=>{const c=r.map(x=>x.t.trim().replace(/^(\d+)\s*[.)]$/,'$1'));
+      /* tabel kunci beberapa pasang kolom: no | kunci | no | kunci ... */
+      if(c.length>=4&&c.length%2===0&&c.every((x,k)=>k%2?true:!x||/^\d+$/.test(x))){for(let k=0;k<c.length;k+=2)if(/^\d+$/.test(c[k])&&c[k+1])rk[+c[k]]={s:c[k+1]};return}
+      if(/^\d+$/.test(c[0]||'')&&c[1])rk[+c[0]]={s:c[1],b:(c[3]||c[2]||'').trim()}});return}
     const tm=i.text.match(/^(\d+)\s*[.)]?\s*(.+)$/);
     if(tm){rk[+tm[1]]={s:tm[2].trim()};return}
     const m=i.text.match(/^([A-Ea-e])$/);if(m)keys.push(m[1].toUpperCase())});
@@ -428,7 +462,12 @@ async function parseDocx(buf){
     if(q._box){delete q._box;q.akm=true;q.tipe='multiple_answer';q.jawaban='';
       const k=e&&multiKey(e.s);if(k){q.jawaban=k.split('#').filter(l=>q.o[l]).join('#');if(e.b)q.bahas=e.b}return}
     const k=e&&e.s.match(/^([A-Ea-e])$/);if(k){q.jawaban=k[1].toUpperCase();if(e.b)q.bahas=e.b}else if(keys[i])q.jawaban=keys[i];
-    if(!L5.some(l=>q.o[l]))q.tipe='ESSAY'});
+    if(!L5.some(l=>q.o[l]))q.tipe='ESSAY';
+    /* opsi hanya "A. Benar / B. Salah" -> TRUE_FALSE */
+    const ol=L5.filter(l=>q.o[l].trim());
+    if(ol.length===2&&ol.every(l=>/^(benar|salah|true|false)\.?$/i.test(q.o[l].trim()))&&/^(benar|true)/i.test(q.o[ol[0]].trim())!==/^(benar|true)/i.test(q.o[ol[1]].trim())){
+      const v=q.jawaban&&q.o[q.jawaban]?(/^(benar|true)/i.test(q.o[q.jawaban].trim())?'benar':'salah'):'';
+      q.tipe='TRUE_FALSE';q.jawaban=v;q.o={A:'',B:'',C:'',D:'',E:''}}});
   return real;
 }
 async function parseFile(f){
@@ -782,6 +821,17 @@ function texToOmml(src){
     if(c==='sqrt'){const d=opt(),e=grp();return `<m:rad><m:radPr>${d?'':'<m:degHide m:val="1"/>'}</m:radPr><m:deg>${d||''}</m:deg><m:e>${e}</m:e></m:rad>`}
     if(c==='left'){const b=T[p++],o=seq(x=>x==='\\right');p++;const e=T[p++];
       return `<m:d><m:dPr><m:begChr m:val="${esc(dch(b))}"/><m:endChr m:val="${esc(dch(e))}"/></m:dPr><m:e>${o}</m:e></m:d>`}
+    if(c==='begin'){let nm='';if(T[p]==='{'){p++;while(p<T.length&&T[p]!=='}')nm+=T[p++];p++}
+      const rows=[[]];let cell='';
+      while(p<T.length&&T[p]!=='\\end'){
+        if(T[p]==='&'){rows[rows.length-1].push(cell);cell='';p++;continue}
+        if(T[p]==='\\\\'){rows[rows.length-1].push(cell);cell='';rows.push([]);p++;continue}
+        const q=p;cell+=item();if(p===q)p++}
+      rows[rows.length-1].push(cell);
+      if(T[p]==='\\end'){p++;if(T[p]==='{'){while(p<T.length&&T[p]!=='}')p++;p++}}
+      const mm=`<m:m>${rows.filter(r=>r.some(x=>x)).map(r=>`<m:mr>${r.map(x=>`<m:e>${x}</m:e>`).join('')}</m:mr>`).join('')}</m:m>`;
+      const W={pmatrix:['(',')'],bmatrix:['[',']'],vmatrix:['|','|']}[nm];
+      return W?`<m:d><m:dPr><m:begChr m:val="${W[0]}"/><m:endChr m:val="${W[1]}"/></m:dPr><m:e>${mm}</m:e></m:d>`:mm}
     if(c==='overline')return `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${grp()}</m:e></m:bar>`;
     if(c==='underline')return `<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e>${grp()}</m:e></m:bar>`;
     if(ACC[c])return `<m:acc><m:accPr><m:chr m:val="${ACC[c]}"/></m:accPr><m:e>${grp()}</m:e></m:acc>`;
