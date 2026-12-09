@@ -313,11 +313,11 @@ async function tblPng(rows){
 }
 function refNums(t,single){
   t=String(t);
-  const m=t.match(/(?:(?:soal|pertanyaan|questions?)\s*(?:nomor|numbers?|no\.?)?|menjawab\s+(?:nomor|no\.?)|(?:untuk|for|answer)\s+(?:nomor|numbers?|no\.?))\s*(\d+)\s*(?:(?:sampai(?:\s+dengan)?|s\.?\s*d\.?|hingga|to|until|through|-|–|—)\s*(?:nomor\s*|numbers?\s*|no\.?\s*)?(\d+)|((?:(?:\s*(?:,|dan|and|&))+\s*\d+)+))/i);
+  const m=t.match(/(?:(?:soal|pertanyaan|questions?)\s*(?:nom[oe]r|numbers?|no\.?)?|menjawab\s+(?:nom[oe]r|no\.?)|(?:untuk|for|answer)\s+(?:nom[oe]r|numbers?|no\.?))\s*(\d+)\s*(?:(?:sampai(?:\s+dengan)?|s\.?\s*d\.?|hingga|to|until|through|-|–|—)\s*(?:nom[oe]r\s*|numbers?\s*|no\.?\s*)?(\d+)|((?:(?:\s*(?:,|dan|and|&))+\s*\d+)+))/i);
   if(m){const a=+m[1];
     if(m[2]){const b=+m[2];if(b<=a||b-a>30)return [];return Array.from({length:b-a+1},(_,i)=>a+i)}
     return [a,...(m[3].match(/\d+/g)||[]).map(Number)]}
-  if(single){const s=t.match(/(?:for|untuk)\s+(?:questions?|soal|pertanyaan)\s*(?:nomor|numbers?|no\.?)?\s*(\d+)\s*[.:]?\s*$/i);if(s)return [+s[1]]}
+  if(single){const s=t.match(/(?:for|untuk)\s+(?:questions?|soal|pertanyaan)\s*(?:nom[oe]r|numbers?|no\.?)?\s*(\d+)\s*[.:]?\s*$/i);if(s)return [+s[1]]}
   return [];
 }
 async function parseDocx(buf){
@@ -357,15 +357,18 @@ async function parseDocx(buf){
       for(const ch of kids(tc)){if(ch.localName==='p')put(paraInfo(ch,nm));else if(ch.localName==='tbl')flatT(ch)}
     }};
   let keyH=false;
+  /* kunci ditulis langsung di bawah tiap soal ("Kunci Jawaban: A ...") -> bukan bagian kunci di akhir dokumen */
+  const IK=/^\s*(kunci(\s+jawaban)?|jawaban|answer(\s*key)?)\s*[:=]\s*([\s\S]*)$/i;
+  const inl=kids(body).filter(b=>b.localName==='p'&&IK.test([...b.getElementsByTagName('w:t')].map(t=>t.textContent).join(''))).length>=3;
   for(const b of kids(body)){
-    if(b.localName==='p'){pushP(b);if(/^((kunci\s+)?jawaban|answer\s*keys?|kunci)\b/i.test(items[items.length-1]?.text||''))keyH=true}
+    if(b.localName==='p'){pushP(b);if(!inl&&/^((kunci\s+)?jawaban|answer\s*keys?|kunci)\b/i.test(items[items.length-1]?.text||''))keyH=true}
     else if(b.localName==='tbl'&&!keyH&&qTable(b))flatT(b);
     /* tabel 1 kolom (bingkai teks / stimulus) -> dibaca sebagai teks, bukan gambar */
     else if(b.localName==='tbl'&&[...b.getElementsByTagName('w:tr')].every(tr=>kids(tr).filter(x=>x.localName==='tc').length===1)){
       for(const tc of b.getElementsByTagName('w:tc'))for(const p of kids(tc))if(p.localName==='p')pushP(p)}
     else if(b.localName==='tbl')items.push({tbl:[...b.getElementsByTagName('w:tr')].map(tr=>[...tr.getElementsByTagName('w:tc')].map(tc=>({t:kids(tc).filter(x=>x.localName==='p').map(p=>paraInfo(p,nm).text.replace(/\s*\[\[dr:\d+\]\]\s*/g,' ').replace(/\n/g,' ').trim()).join(' '),s:+(tc.getElementsByTagName('w:gridSpan')[0]?.getAttribute('w:val')||1),k:tc.getElementsByTagName('w:sym').length+tc.getElementsByTagName('w:drawing').length>0}))),text:'',drs:[]});
   }
-  let h=items.findIndex(i=>/^((kunci\s+)?jawaban|answer\s*keys?|kunci)\b/i.test(i.text));if(h<0)h=items.length;
+  let h=inl?-1:items.findIndex(i=>/^((kunci\s+)?jawaban|answer\s*keys?|kunci)\b/i.test(i.text));if(h<0)h=items.length;
   const cnt={};items.slice(0,h).forEach(i=>{if(i.num&&/decimal/.test(i.num.f))cnt[i.num.id]=(cnt[i.num.id]||0)+1});
   const top=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0],qid=top&&cnt[top]>=3?top:undefined,lit=!qid;
   const img=async dr=>{
@@ -382,7 +385,7 @@ async function parseDocx(buf){
     for(const [,k] of it.text.matchAll(/\[\[dr:(\d+)\]\]/g)){const dr=it.drs[k];if(dr&&!drId.has(dr)){const im=await img(dr);drId.set(dr,im?reg(im):0)}}
     it.text=it.text.replace(/\[\[dr:(\d+)\]\]/g,(_,k)=>{const g=drId.get(it.drs[k]);return g?`[[img:${g}]]`:''}).replace(/\s+/g,' ').trim()};
   const R=[],oc={},QL=new Set();let cur=null,no=0,ctr={},pre='';
-  const S=[];let stim=null,qn=0;
+  const S=[];let stim=null,qn=0,kq=null;
   const fin=()=>{if(stim){stim.at=R.length;S.push(stim);stim=null}};
   const lab=n=>{const c=ctr[n.id]=(ctr[n.id]||0)+1;return n.f==='bullet'?'- ':/letter/i.test(n.f||'')?String.fromCharCode(64+c)+'. ':(n.t||'%1.').replace(/%\d/,c)+' '};
   const looksQ=ix=>{for(let k=ix+1;k<Math.min(h,ix+9);k++){const x=items[k],u=x.num;
@@ -414,10 +417,13 @@ async function parseDocx(buf){
       cur=mk();cur.n=++qn;R.push(cur);no=0;ctr={};
       cur.soal=(pre?pre+'\n':'')+(litQ?lm[2]:it.text);pre=''}
     else if(HEAD.test(it.text))continue;   // judul bagian, mis. "SOAL ESSAY", "5 SOAL"
-    else if(!n&&!stim&&(rn=refNums(it.text,true)).length&&(!cur||no>=2||READ.test(it.text))){
-      stim={nums:rn,text:it.text.length<=120?'':it.text,imgs:[]};ctr={};pre=''}
+    /* kunci langsung di bawah soal; baris berikutnya (sampai soal/stimulus berikut) ikut jadi kunci, mis. kunci esai */
+    else if(inl&&cur&&!stim&&(m=it.text.match(IK))){cur._k=m[4].trim();kq=cur}
+    else if(!n&&!stim&&(rn=refNums(it.text,true)).length&&(!cur||no>=2||kq===cur||READ.test(it.text))){
+      stim={nums:rn,text:it.text.length<=120?'':it.text,imgs:[]};ctr={};pre='';kq=null}
     else if(stim){if(it.text)stim.text+='\n'+(n?lab(n):'')+it.text}
     else if(!cur)continue;
+    else if(kq===cur){if(it.text)cur._k+=(cur._k?'\n':'')+(n?lab(n):'')+it.text}
     else{
       let bm=null;
       const box=(boxBullet(n)||(!n&&(bm=it.text.match(/^[☐□❑❒◻▢☑☒⬜]\s*(\S[\s\S]*)$/)))||(n&&n.f==='bullet'&&MULTI_HINT.test(cur.soal)))&&(no===0||cur._box);
@@ -456,13 +462,20 @@ async function parseDocx(buf){
     const tm=i.text.match(/^(\d+)\s*[.)]?\s*(.+)$/);
     if(tm){rk[+tm[1]]={s:tm[2].trim()};return}
     const m=i.text.match(/^([A-Ea-e])$/);if(m)keys.push(m[1].toUpperCase())});
-  real.forEach((q,i)=>{q.soal=q.soal.trim();const e=rk[q.n];
+  real.forEach((q,i)=>{q.soal=q.soal.trim();let e=rk[q.n];
+    /* kunci inline: "A (ngunjuk)" -> s:"A", keterangan dalam kurung -> pembahasan (kalau bukan sekadar teks opsinya) */
+    const ik=q._k;delete q._k;
+    if(ik!=null&&ik.trim()&&!e){const mm=ik.trim().match(/^([^(]*?)\s*\(([\s\S]*)\)\s*$/),hd=(mm?mm[1]:ik).trim().replace(/[.)]\s*$/,'');
+      if(hd&&(multiKey(hd)||tfList(hd))){const b=mm?mm[2].trim():'',L=hd.toUpperCase();
+        e={s:hd,b:b&&!(/^[A-E]$/.test(L)&&q.o[L]&&q.o[L].trim().toLowerCase()===b.toLowerCase())?b:''}}
+      else e={s:ik.trim()}}
     if(q.tipe!=='multiple_true_false')salvageBox(q);
     if(q.tipe==='multiple_true_false'){const t=e&&tfList(e.s);if(t&&t.length===q.rows.length){q.rows.forEach((r,j)=>r[1]=t[j]);if(e.b)q.bahas=e.b}return}
     if(q._box){delete q._box;q.akm=true;q.tipe='multiple_answer';q.jawaban='';
       const k=e&&multiKey(e.s);if(k){q.jawaban=k.split('#').filter(l=>q.o[l]).join('#');if(e.b)q.bahas=e.b}return}
     const k=e&&e.s.match(/^([A-Ea-e])$/);if(k){q.jawaban=k[1].toUpperCase();if(e.b)q.bahas=e.b}else if(keys[i])q.jawaban=keys[i];
-    if(!L5.some(l=>q.o[l]))q.tipe='ESSAY';
+    if(!L5.some(l=>q.o[l])){q.tipe='ESSAY';
+      if(!q.jawaban&&e&&e.s&&!/^[A-Ea-e]$/.test(e.s)){q.jawaban=e.s;if(e.b)q.bahas=e.b}}
     /* opsi hanya "A. Benar / B. Salah" -> TRUE_FALSE */
     const ol=L5.filter(l=>q.o[l].trim());
     if(ol.length===2&&ol.every(l=>/^(benar|salah|true|false)\.?$/i.test(q.o[l].trim()))&&/^(benar|true)/i.test(q.o[ol[0]].trim())!==/^(benar|true)/i.test(q.o[ol[1]].trim())){
